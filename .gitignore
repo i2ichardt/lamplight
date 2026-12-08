@@ -1,0 +1,10 @@
+node_modules/
+.vercel/
+dist/
+.output/
+screenshots/
+artifacts/
+.grok/
+*.log
+.nitro/
+.DS_Store

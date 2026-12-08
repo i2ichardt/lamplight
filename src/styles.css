@@ -1,0 +1,38 @@
+@import url("https://fonts.bunny.net/css?family=outfit:400,500,600|source-serif-4:400,600,700");
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Outfit", system-ui, sans-serif;
+  --font-serif: "Source Serif 4", Georgia, serif;
+  --color-paper: #f3eee4;
+  --color-sheet: #fffaf3;
+  --color-ink: #1c1915;
+  --color-muted: #6e665c;
+  --color-line: #e3d9cc;
+  --color-lamp: #c4622d;
+  --color-lamp-ink: #fff6ee;
+  --color-wash: #f6e2d0;
+  --color-spine: #241e18;
+  --aspect-cover: 3 / 4;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  html,
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    transition: none !important;
+  }
+}
