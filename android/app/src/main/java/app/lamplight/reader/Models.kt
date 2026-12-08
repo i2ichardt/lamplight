@@ -40,7 +40,16 @@ data class VoiceSample(
     val sampleUrl: String,
     val archiveUrl: String?,
     val included: Boolean = false,
+    val packId: String = id,
+    val speakerId: Int = 0,
 )
+
+const val KOKORO_PACK = "kokoro"
+const val KOKORO_HEART = 3
+const val KOKORO_ADAM = 11
+
+private const val KOKORO_ARCHIVE =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2"
 
 val VOICE_SAMPLES = listOf(
     VoiceSample(
@@ -74,10 +83,21 @@ val VOICE_SAMPLES = listOf(
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alba-medium.tar.bz2",
     ),
     VoiceSample(
-        "heart",
+        "kokoro-heart",
         "Heart",
-        "Kokoro · English, US · sample only",
-        "https://huggingface.co/hexgrad/Kokoro-82M/resolve/main/samples/af_heart_0.wav",
-        null,
+        "Kokoro · woman · English, US · about 132 MB",
+        "asset:samples/heart.wav",
+        KOKORO_ARCHIVE,
+        packId = KOKORO_PACK,
+        speakerId = KOKORO_HEART,
+    ),
+    VoiceSample(
+        "kokoro-adam",
+        "Adam",
+        "Kokoro · man · English, US · same download as Heart",
+        "asset:samples/adam.wav",
+        KOKORO_ARCHIVE,
+        packId = KOKORO_PACK,
+        speakerId = KOKORO_ADAM,
     ),
 )

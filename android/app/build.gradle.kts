@@ -12,8 +12,8 @@ android {
         applicationId = "app.lamplight.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -71,17 +71,17 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("org.apache.commons:commons-compress:1.27.1")
-    implementation(files("libs/sherpa-onnx.aar"))
+    implementation(files("libs/sherpa-onnx-1.12.40.aar"))
 }
 
-val sherpaAar = layout.projectDirectory.file("libs/sherpa-onnx.aar").asFile
+val sherpaAar = layout.projectDirectory.file("libs/sherpa-onnx-1.12.40.aar").asFile
 
 tasks.register("fetchSherpa") {
     outputs.file(sherpaAar)
     doLast {
         if (sherpaAar.exists() && sherpaAar.length() > 1_000_000L) return@doLast
         sherpaAar.parentFile.mkdirs()
-        val remote = uri("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar").toURL()
+        val remote = uri("https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.40/sherpa-onnx-1.12.40.aar").toURL()
         remote.openStream().use { input -> sherpaAar.outputStream().use { output -> input.copyTo(output) } }
     }
 }

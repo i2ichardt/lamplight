@@ -12,6 +12,7 @@ import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import java.io.File
@@ -69,15 +70,23 @@ class ReaderSpeech(context: Context) : TextToSpeech.OnInitListener {
 
     fun speakPack(text: String, speed: Float, stillCurrent: () -> Boolean, onFinished: () -> Unit, onError: (String) -> Unit) {
         val dir = neuralDir?.let { File(it) } ?: return onError("Choose a voice first.")
-        speakFrom(dir, text, speed, stillCurrent, onFinished, onError)
+        speakFrom(dir, text, speed, speakerId(), stillCurrent, onFinished, onError)
     }
 
-    fun speakFrom(dir: File, text: String, speed: Float, stillCurrent: () -> Boolean, onFinished: () -> Unit, onError: (String) -> Unit) {
+    fun speakFrom(
+        dir: File,
+        text: String,
+        speed: Float,
+        sid: Int,
+        stillCurrent: () -> Boolean,
+        onFinished: () -> Unit,
+        onError: (String) -> Unit,
+    ) {
         val token = ++playToken
         work.execute {
             try {
                 val tts = engineFor(dir)
-                val audio = tts.generate(text, 0, speed.coerceIn(0.7f, 1.6f))
+                val audio = tts.generate(text, sid, speed.coerceIn(0.7f, 1.6f))
                 main.post {
                     if (token != playToken || !stillCurrent()) return@post
                     playPcm(audio.samples, audio.sampleRate, token, stillCurrent, onFinished)
@@ -94,6 +103,8 @@ class ReaderSpeech(context: Context) : TextToSpeech.OnInitListener {
         val dir = VoicePacks.directory(app, id)
         return dir.takeIf { VoicePacks.isReady(app, id) }
     }
+
+    fun speakerId(): Int = prefs.getInt("speakerId", 0)
 
     fun matchSpeaker(): Boolean = prefs.getBoolean("matchSpeaker", false)
 
@@ -129,14 +140,14 @@ class ReaderSpeech(context: Context) : TextToSpeech.OnInitListener {
     fun selectVoice(name: String) {
         stop()
         neuralDir = null
-        prefs.edit().remove("packDir").putString("voiceName", name).apply()
+        prefs.edit().remove("packDir").remove("speakerId").putString("voiceName", name).apply()
         engine?.voices?.find { it.name == name }?.let { engine?.voice = it }
     }
 
-    fun selectPack(dir: File) {
+    fun selectPack(dir: File, speakerId: Int = 0) {
         stop()
         neuralDir = dir.absolutePath
-        prefs.edit().putString("packDir", dir.absolutePath).remove("voiceName").apply()
+        prefs.edit().putString("packDir", dir.absolutePath).putInt("speakerId", speakerId).remove("voiceName").apply()
     }
 
     fun warmPack() {
@@ -147,7 +158,7 @@ class ReaderSpeech(context: Context) : TextToSpeech.OnInitListener {
     fun clearPack() {
         stop()
         neuralDir = null
-        prefs.edit().remove("packDir").apply()
+        prefs.edit().remove("packDir").remove("speakerId").apply()
     }
 
     fun playSample(url: String, onFinished: () -> Unit) {
@@ -165,7 +176,18 @@ class ReaderSpeech(context: Context) : TextToSpeech.OnInitListener {
             true
         }
         try {
-            media.setDataSource(url)
+            val source = if (url.startsWith("asset:")) {
+                val name = url.removePrefix("asset:")
+                val dest = File(app.cacheDir, "samples/${name.substringAfterLast('/')}")
+                if (!dest.exists() || dest.length() == 0L) {
+                    dest.parentFile?.mkdirs()
+                    app.assets.open(name).use { input -> dest.outputStream().use { input.copyTo(it) } }
+                }
+                dest.absolutePath
+            } else {
+                url
+            }
+            media.setDataSource(source)
             media.setOnPreparedListener { it.start() }
             media.prepareAsync()
         } catch (_: Exception) {
@@ -213,8 +235,29 @@ class ReaderSpeech(context: Context) : TextToSpeech.OnInitListener {
             ?: error("The voice model is missing. Download the pack again.")
         val tokens = dir.walkTopDown().firstOrNull { it.isFile && it.name == "tokens.txt" }
             ?: error("The voice pack is incomplete. Download it again.")
+        val voices = dir.walkTopDown().firstOrNull { it.isFile && it.name == "voices.bin" }
         val dataDir = dir.walkTopDown().firstOrNull { it.isDirectory && it.name == "espeak-ng-data" }
             ?: File(dir.parentFile, "espeak-ng-data").takeIf { it.isDirectory }
+        if (voices != null) {
+            val lexicon = dir.walkTopDown().firstOrNull { it.isFile && it.name == "lexicon-us-en.txt" }
+            return OfflineTts(
+                null,
+                OfflineTtsConfig(
+                    model = OfflineTtsModelConfig(
+                        kokoro = OfflineTtsKokoroModelConfig(
+                            model = onnx.absolutePath,
+                            voices = voices.absolutePath,
+                            tokens = tokens.absolutePath,
+                            dataDir = dataDir?.absolutePath ?: "",
+                            lexicon = lexicon?.absolutePath ?: "",
+                        ),
+                        numThreads = 4,
+                        debug = false,
+                        provider = "cpu",
+                    ),
+                ),
+            )
+        }
         return OfflineTts(
             null,
             OfflineTtsConfig(

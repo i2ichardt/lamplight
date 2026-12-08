@@ -77,6 +77,9 @@ import androidx.compose.foundation.Image
 import app.lamplight.reader.BookMeta
 import app.lamplight.reader.Bookmark
 import app.lamplight.reader.Chapter
+import app.lamplight.reader.KOKORO_ADAM
+import app.lamplight.reader.KOKORO_HEART
+import app.lamplight.reader.KOKORO_PACK
 import app.lamplight.reader.LibraryStore
 import app.lamplight.reader.ReaderSpeech
 import app.lamplight.reader.VOICE_SAMPLES
@@ -237,17 +240,33 @@ private class ShelfState(val store: LibraryStore, val speech: ReaderSpeech) {
             return
         }
         val previous = chapters.getOrNull(book.chapterIndex)?.sentences?.getOrNull(book.sentenceIndex - 1)?.text
-        val matched = if (speech.matchSpeaker()) {
-            speakerPack(text, previous)?.let { speech.readyDir(it) }
-        } else {
-            null
-        }
+        val cue = if (speech.matchSpeaker()) speakerPack(text, previous) else null
         val gen = ++generation
         speech.rate = speed
+        val kokoro = speech.readyDir(KOKORO_PACK)?.takeIf { speech.packId() == KOKORO_PACK }
+        if (kokoro != null) {
+            val sid = when (cue) {
+                "amy" -> KOKORO_HEART
+                "ryan" -> KOKORO_ADAM
+                else -> speech.speakerId()
+            }
+            speech.onDone = null
+            speech.speakFrom(
+                kokoro,
+                text,
+                speed,
+                sid,
+                { gen == generation && playing },
+                { if (gen == generation && playing) advance() },
+                { playing = false; error = it },
+            )
+            return
+        }
+        val matched = cue?.let { speech.readyDir(it) }
         if (matched != null || speech.usingPack()) {
             speech.onDone = null
             val speak = if (matched != null) {
-                { speech.speakFrom(matched, text, speed, { gen == generation && playing }, { if (gen == generation && playing) advance() }, { playing = false; error = it }) }
+                { speech.speakFrom(matched, text, speed, 0, { gen == generation && playing }, { if (gen == generation && playing) advance() }, { playing = false; error = it }) }
             } else {
                 { speech.speakPack(text, speed, { gen == generation && playing }, { if (gen == generation && playing) advance() }, { playing = false; error = it }) }
             }
@@ -818,7 +837,7 @@ private fun SettingsPage(
         )
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Off by default. When a line says a woman is speaking, use Amy. When a man is speaking, use Ryan. Other lines keep the voice you picked.",
+                "Off by default. On Kokoro, a woman’s line uses Heart and a man’s line uses Adam. Otherwise those lines use Amy and Ryan. Anything else keeps the voice you picked.",
                 color = Muted,
                 modifier = Modifier.weight(1f).padding(end = 12.dp),
             )
@@ -855,11 +874,11 @@ private fun VoicesPage(
             IconButton(onClick = { state.sheet = null }) { Icon(Icons.Filled.ArrowBack, "Back", tint = Ink) }
             Text("Voices", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
         }
-        Text("Amy (woman) and Ryan (man) are already in this app.", color = Muted, modifier = Modifier.padding(bottom = 8.dp))
+        Text("Amy (woman) and Ryan (man) are already in this app. Heart and Adam are one Kokoro download.", color = Muted, modifier = Modifier.padding(bottom = 8.dp))
         Text("Reading with $reading", color = Lamp, modifier = Modifier.padding(bottom = 12.dp))
         Text("Neural packs", style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
         Text(
-            "1. Listen to the sample.  2. Download the pack.  3. Use it, then press play in the book.",
+            "1. Listen.  2. Download once.  3. Use, then press play in the book. Heart and Adam share the Kokoro pack.",
             color = Muted,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
         )
@@ -931,8 +950,8 @@ private fun PackRow(
     scope: kotlinx.coroutines.CoroutineScope,
     context: android.content.Context,
 ) {
-    val ready = remember(state.voiceTick, sample.id) { VoicePacks.isReady(context, sample.id) }
-    val inUse = state.speech.usingPack() && state.speech.packId() == sample.id
+    val ready = remember(state.voiceTick, sample.packId) { VoicePacks.isReady(context, sample.packId) }
+    val inUse = state.speech.usingPack() && state.speech.packId() == sample.packId && state.speech.speakerId() == sample.speakerId
     val playing = state.previewId == sample.id
     Column(
         Modifier
@@ -986,7 +1005,7 @@ private fun PackRow(
                         state.error = null
                         try {
                             withContext(Dispatchers.IO) {
-                                state.speech.selectPack(VoicePacks.directory(context, sample.id))
+                                state.speech.selectPack(VoicePacks.directory(context, sample.packId), sample.speakerId)
                                 state.speech.warmPack()
                             }
                             state.voiceTick += 1

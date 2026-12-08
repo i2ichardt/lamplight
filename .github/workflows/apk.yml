@@ -35,17 +35,17 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleRelease --stacktrace
       - name: Name the APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk lamplight-0.4.0.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk lamplight-0.5.0.apk
       - name: Publish APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.0
-          name: Lamplight 0.4.0
+          tag_name: v0.5.0
+          name: Lamplight 0.5.0
           overwrite: true
-          files: lamplight-0.4.0.apk
+          files: lamplight-0.5.0.apk
           body: |
-            Install over 0.3.0. Same signing key.
+            Install over 0.4.0. Same signing key.
 
-            Amy (woman) and Ryan (man) are included. Settings checks GitHub for a newer build. Match the speaker is optional and switches to Amy or Ryan when a line says who is talking.
+            Voices can download Kokoro once, then use Heart (woman) or Adam (man). Listen works before the download. Match the speaker uses Heart and Adam while Kokoro is the voice you picked, and Amy and Ryan otherwise.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

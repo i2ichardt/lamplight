@@ -16,7 +16,11 @@ object VoicePacks {
         if (!dir.isDirectory) return false
         val hasModel = dir.walkTopDown().any { it.isFile && it.name.endsWith(".onnx") }
         val hasTokens = dir.walkTopDown().any { it.isFile && it.name == "tokens.txt" }
-        return hasModel && hasTokens
+        if (!hasModel || !hasTokens) return false
+        if (id == KOKORO_PACK) {
+            return dir.walkTopDown().any { it.isFile && it.name == "voices.bin" }
+        }
+        return true
     }
 
     fun ensureBundled(context: Context) {
@@ -43,7 +47,7 @@ object VoicePacks {
 
     fun download(context: Context, pack: VoiceSample, onProgress: (String) -> Unit) {
         val archive = pack.archiveUrl ?: error("This voice has a sample only. There is no pack to download.")
-        val dest = directory(context, pack.id)
+        val dest = directory(context, pack.packId)
         val staging = File(context.cacheDir, "voice-${pack.id}").apply {
             deleteRecursively()
             mkdirs()
@@ -67,7 +71,7 @@ object VoicePacks {
                 staging.copyRecursively(dest, overwrite = true)
                 staging.deleteRecursively()
             }
-            if (!isReady(context, pack.id)) error("The pack downloaded, but the voice model was not inside it.")
+            if (!isReady(context, pack.packId)) error("The pack downloaded, but the voice model was not inside it.")
         } finally {
             file.delete()
             staging.deleteRecursively()
