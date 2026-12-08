@@ -1,20 +1,22 @@
 # Lamplight
 
-A prototype reader for PDF, EPUB, and Markdown.
+A reader for PDF, EPUB, and Markdown.
 
-The shelf keeps your files on this device, with an optional cover. Open a book to jump by chapter, leave bookmarks, and use the usual controls: play, pause, sentence skip, chapter skip, and speed.
+The shelf keeps files on the device, with an optional cover. Open a book to jump by chapter, leave bookmarks, and use play, pause, sentence skip, chapter skip, and speed.
 
-Voices has two rows. The first plays published neural samples (Piper and Kokoro) so you can hear a voice before downloading its model. Reading in this prototype uses a voice already installed on the phone or browser. The offline neural engine is the next step, not this release.
+Voices plays published neural samples (Piper and Kokoro) so a voice can be heard before its model is downloaded. Reading in this build uses a voice already on the device.
 
-## This release
+## Android
 
-`v0.1.0` is the web prototype. It is not an Android APK.
+The installable build is the release APK from [v0.2.0](https://github.com/i2ichardt/lamplight/releases/tag/v0.2.0). Download `app-release.apk` and allow the browser to install it. It is a sideload prototype, not a Play Store app.
 
-## Use
+Source for the app is in `android/`.
+
+## Web preview
 
 ```sh
 npm install
 npm run dev
 ```
 
-Add a `.pdf`, `.epub`, or `.md` file. Two short shelf copies are already there.
+Two short shelf copies are already there.
