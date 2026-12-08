@@ -6,6 +6,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.w3c.dom.Element
 import org.w3c.dom.Node
@@ -224,14 +225,15 @@ fun parsePdf(context: Context, bytes: ByteArray, filename: String): ParsedBook {
             val info = document.documentInformation
             if (!info?.title.isNullOrBlank()) title = info.title.trim()
             if (!info?.author.isNullOrBlank()) author = info.author.trim()
+            val pages = ArrayList<List<Sentence>>()
             for (page in 1..document.numberOfPages) {
                 val stripper = PDFTextStripper()
                 stripper.startPage = page
                 stripper.endPage = page
                 val text = stripper.getText(document).replace(Regex("(\\w)-\\s+(\\w)"), "$1$2")
-                val sentences = splitSentences(text).map { Sentence(it) }
-                if (sentences.isNotEmpty()) chapters.add(Chapter("Page $page", sentences))
+                pages.add(splitSentences(text).map { Sentence(it) })
             }
+            chapters.addAll(chaptersFromPdf(document, pages))
         }
         if (chapters.isEmpty()) {
             error("This PDF has no text layer. Scanned pages need OCR, which is not in this build.")
@@ -241,6 +243,70 @@ fun parsePdf(context: Context, bytes: ByteArray, filename: String): ParsedBook {
     } finally {
         temp.delete()
     }
+}
+
+private val chapterHeading = Regex("(?i)^(chapter|part|book|section|prologue|epilogue|preface)\\b.{0,70}$")
+
+fun liftChapterTitles(chapters: List<Chapter>): List<Chapter> {
+    if (chapters.size < 2) return chapters
+    if (chapters.any { !Regex("^Page \\d+$").matches(it.title) }) return chapters
+    val flat = chapters.flatMap { it.sentences }
+    val starts = flat.indices.filter { index ->
+        val text = flat[index].text.trim()
+        text.length in 4..80 && chapterHeading.matches(text)
+    }
+    if (starts.size < 2) return chapters
+    val built = ArrayList<Chapter>()
+    val marks = listOf(0) + starts.filter { it > 0 } + listOf(flat.size)
+    val unique = marks.distinct().sorted()
+    for (i in 0 until unique.lastIndex) {
+        val from = unique[i]
+        val to = unique[i + 1]
+        if (from >= to) continue
+        val slice = flat.subList(from, to)
+        val title = if (starts.contains(from)) slice.first().text.trim() else "Opening"
+        built.add(Chapter(title, slice))
+    }
+    return built.ifEmpty { chapters }
+}
+
+private fun chaptersFromPdf(document: PDDocument, pages: List<List<Sentence>>): List<Chapter> {
+    val marks = outlineMarks(document)
+    if (marks.size >= 2) {
+        val built = ArrayList<Chapter>()
+        for (index in marks.indices) {
+            val start = marks[index].first
+            val end = if (index + 1 < marks.size) marks[index + 1].first else pages.size
+            val sentences = pages.subList(start.coerceAtLeast(0), end.coerceIn(start, pages.size)).flatten()
+            if (sentences.isNotEmpty()) built.add(Chapter(marks[index].second, sentences))
+        }
+        if (built.isNotEmpty()) return built
+    }
+    val pageChapters = pages.mapIndexedNotNull { index, sentences ->
+        if (sentences.isEmpty()) null else Chapter("Page ${index + 1}", sentences)
+    }
+    return liftChapterTitles(pageChapters)
+}
+
+private fun outlineMarks(document: PDDocument): List<Pair<Int, String>> {
+    val marks = ArrayList<Pair<Int, String>>()
+    try {
+        var item: PDOutlineItem? = document.documentCatalog?.documentOutline?.firstChild
+        while (item != null) {
+            val title = item.title?.trim().orEmpty()
+            val page = try {
+                item.findDestinationPage(document)
+            } catch (_: Exception) {
+                null
+            }
+            val pageIndex = if (page == null) -1 else document.pages.indexOf(page)
+            if (title.isNotEmpty() && pageIndex >= 0) marks.add(pageIndex to title)
+            item = item.nextSibling
+        }
+    } catch (_: Exception) {
+        return emptyList()
+    }
+    return marks.distinctBy { it.first }.sortedBy { it.first }
 }
 
 @Suppress("DEPRECATION")
@@ -274,12 +340,12 @@ fun shrinkJpeg(bytes: ByteArray, maxWidth: Int = 480): ByteArray {
     return try {
         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0) return bytes
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return bytes
         var sample = 1
-        while (bounds.outWidth / sample > maxWidth * 2) sample *= 2
+        while (bounds.outWidth / sample > maxWidth * 2 || bounds.outHeight / sample > 640 * 2) sample *= 2
         val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return bytes
-        val scale = min(1f, maxWidth / bitmap.width.toFloat())
+        val scale = min(1f, min(maxWidth / bitmap.width.toFloat(), 640f / bitmap.height.toFloat()))
         val width = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
         val height = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
         val scaled = if (width == bitmap.width) bitmap else Bitmap.createScaledBitmap(bitmap, width, height, true)

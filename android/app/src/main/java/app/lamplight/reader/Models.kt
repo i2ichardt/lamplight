@@ -37,7 +37,8 @@ data class VoiceSample(
     val id: String,
     val name: String,
     val detail: String,
-    val url: String,
+    val sampleUrl: String,
+    val archiveUrl: String?,
 )
 
 val VOICE_SAMPLES = listOf(
@@ -46,29 +47,34 @@ val VOICE_SAMPLES = listOf(
         "Amy",
         "Piper · English, US · 63 MB voice",
         "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/samples/speaker_0.mp3",
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-medium.tar.bz2",
     ),
     VoiceSample(
         "ryan",
         "Ryan",
-        "Piper · English, US · 63 MB voice",
+        "Piper · English, US · about 63 MB",
         "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/samples/speaker_0.mp3",
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ryan-medium.tar.bz2",
     ),
     VoiceSample(
         "lessac",
         "Lessac",
-        "Piper · English, US · 63 MB voice",
+        "Piper · English, US · about 63 MB",
         "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/samples/speaker_0.mp3",
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2",
     ),
     VoiceSample(
         "alba",
         "Alba",
-        "Piper · English, UK · 63 MB voice",
+        "Piper · English, UK · about 63 MB",
         "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alba/medium/samples/speaker_0.mp3",
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-alba-medium.tar.bz2",
     ),
     VoiceSample(
         "heart",
         "Heart",
-        "Kokoro · English, US · part of the 140 MB pack",
+        "Kokoro · English, US · sample only",
         "https://huggingface.co/hexgrad/Kokoro-82M/resolve/main/samples/af_heart_0.wav",
+        null,
     ),
 )

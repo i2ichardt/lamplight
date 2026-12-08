@@ -37,6 +37,20 @@ class LibraryStore(private val context: Context) {
         File(root, "${meta.id}/meta.json").writeText(encodeMeta(meta))
     }
 
+    fun replaceChapters(id: String, chapters: List<Chapter>) {
+        val current = list().find { it.id == id } ?: return
+        File(root, "$id/body.json").writeText(encodeChapters(chapters))
+        val chapterIndex = current.chapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
+        val lastSentence = (chapters.getOrNull(chapterIndex)?.sentences?.lastIndex ?: 0).coerceAtLeast(0)
+        saveMeta(
+            current.copy(
+                chapterTitles = chapters.map { it.title },
+                chapterIndex = chapterIndex,
+                sentenceIndex = current.sentenceIndex.coerceIn(0, lastSentence),
+            ),
+        )
+    }
+
     fun delete(id: String) {
         File(root, id).deleteRecursively()
     }

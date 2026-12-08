@@ -1,27 +1,46 @@
 package app.lamplight.reader
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class ReaderSpeech(context: Context) : TextToSpeech.OnInitListener {
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences("lamplight", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
-    private var engine: TextToSpeech? = TextToSpeech(context.applicationContext, this)
+    private val work = Executors.newSingleThreadExecutor()
+    private var engine: TextToSpeech? = TextToSpeech(app, this)
     private var ready = false
     var rate: Float = 1f
     var onDone: (() -> Unit)? = null
     private var player: MediaPlayer? = null
-    private var sampleDone: (() -> Unit)? = null
+    private var track: AudioTrack? = null
+    private var neural: OfflineTts? = null
+    private var neuralDir: String? = prefs.getString("packDir", null)
+    private var playToken = 0
 
     override fun onInit(status: Int) {
         ready = status == TextToSpeech.SUCCESS
         if (!ready) return
         engine?.language = Locale.US
+        val saved = prefs.getString("voiceName", null)
+        if (!saved.isNullOrBlank() && neuralDir == null) {
+            engine?.voices?.find { it.name == saved }?.let { engine?.voice = it }
+        }
         engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) = Unit
             override fun onDone(utteranceId: String?) {
@@ -35,6 +54,12 @@ class ReaderSpeech(context: Context) : TextToSpeech.OnInitListener {
         })
     }
 
+    fun usingPack(): Boolean = !neuralDir.isNullOrBlank()
+
+    fun packId(): String? = neuralDir?.let { File(it).name }
+
+    fun savedPhoneVoice(): String? = prefs.getString("voiceName", null)
+
     fun speak(text: String, utteranceId: String) {
         val tts = engine ?: return
         if (!ready) return
@@ -42,13 +67,36 @@ class ReaderSpeech(context: Context) : TextToSpeech.OnInitListener {
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
     }
 
+    fun speakPack(text: String, speed: Float, stillCurrent: () -> Boolean, onFinished: () -> Unit, onError: (String) -> Unit) {
+        val dir = neuralDir ?: return onError("Choose a downloaded voice first.")
+        val token = ++playToken
+        work.execute {
+            try {
+                val tts = ensureNeural(File(dir))
+                val audio = tts.generate(text, 0, speed.coerceIn(0.7f, 1.6f))
+                main.post {
+                    if (token != playToken || !stillCurrent()) return@post
+                    playPcm(audio.samples, audio.sampleRate, token, stillCurrent, onFinished)
+                }
+            } catch (error: Exception) {
+                main.post {
+                    if (token == playToken) onError(error.message ?: "That voice could not speak.")
+                }
+            }
+        }
+    }
+
     fun stop() {
+        playToken += 1
         engine?.stop()
+        releaseTrack()
     }
 
     fun shutdown() {
         stopSample()
-        engine?.stop()
+        stop()
+        work.shutdownNow()
+        releaseNeural()
         engine?.shutdown()
         engine = null
     }
@@ -64,13 +112,35 @@ class ReaderSpeech(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun selectVoice(name: String) {
+        stop()
+        neuralDir = null
+        releaseNeural()
+        prefs.edit().remove("packDir").putString("voiceName", name).apply()
         engine?.voices?.find { it.name == name }?.let { engine?.voice = it }
+    }
+
+    fun selectPack(dir: File) {
+        stop()
+        releaseNeural()
+        neuralDir = dir.absolutePath
+        prefs.edit().putString("packDir", dir.absolutePath).remove("voiceName").apply()
+    }
+
+    fun warmPack() {
+        val dir = neuralDir ?: error("No voice pack is selected.")
+        ensureNeural(File(dir))
+    }
+
+    fun clearPack() {
+        stop()
+        neuralDir = null
+        releaseNeural()
+        prefs.edit().remove("packDir").apply()
     }
 
     fun playSample(url: String, onFinished: () -> Unit) {
         stop()
         stopSample()
-        sampleDone = onFinished
         val media = MediaPlayer()
         player = media
         media.setOnCompletionListener {
@@ -104,5 +174,108 @@ class ReaderSpeech(context: Context) : TextToSpeech.OnInitListener {
         player = null
     }
 
-    fun isReady(): Boolean = ready
+    fun isReady(): Boolean = ready || usingPack()
+
+    private fun ensureNeural(dir: File): OfflineTts {
+        neural?.let { return it }
+        val onnx = dir.walkTopDown().firstOrNull { it.isFile && it.name.endsWith(".onnx") }
+            ?: error("The voice model is missing. Download the pack again.")
+        val tokens = dir.walkTopDown().firstOrNull { it.isFile && it.name == "tokens.txt" }
+            ?: error("The voice pack is incomplete. Download it again.")
+        val dataDir = dir.walkTopDown().firstOrNull { it.isDirectory && it.name == "espeak-ng-data" }
+        val tts = OfflineTts(
+            null,
+            OfflineTtsConfig(
+                model = OfflineTtsModelConfig(
+                    vits = OfflineTtsVitsModelConfig(
+                        model = onnx.absolutePath,
+                        tokens = tokens.absolutePath,
+                        dataDir = dataDir?.absolutePath ?: "",
+                    ),
+                    numThreads = 2,
+                    debug = false,
+                    provider = "cpu",
+                ),
+            ),
+        )
+        neural = tts
+        return tts
+    }
+
+    private fun playPcm(
+        samples: FloatArray,
+        sampleRate: Int,
+        token: Int,
+        stillCurrent: () -> Boolean,
+        onFinished: () -> Unit,
+    ) {
+        releaseTrack()
+        if (samples.isEmpty() || sampleRate <= 0) {
+            onFinished()
+            return
+        }
+        val pcm = ShortArray(samples.size) { index ->
+            (samples[index].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+        }
+        val bufferSize = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        ).coerceAtLeast(pcm.size * 2)
+        val audio = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build(),
+            )
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(bufferSize)
+            .build()
+        track = audio
+        audio.play()
+        work.execute {
+            var offset = 0
+            while (offset < pcm.size && token == playToken && stillCurrent()) {
+                val wrote = audio.write(pcm, offset, pcm.size - offset)
+                if (wrote <= 0) break
+                offset += wrote
+            }
+            val frames = pcm.size
+            while (token == playToken && stillCurrent() && audio.playState == AudioTrack.PLAYSTATE_PLAYING && audio.playbackHeadPosition < frames) {
+                Thread.sleep(40)
+            }
+            main.post {
+                if (track === audio) releaseTrack()
+                if (token == playToken && stillCurrent()) onFinished()
+            }
+        }
+    }
+
+    private fun releaseTrack() {
+        try {
+            track?.pause()
+            track?.flush()
+            track?.release()
+        } catch (_: Exception) {
+            // Track was already released.
+        }
+        track = null
+    }
+
+    private fun releaseNeural() {
+        try {
+            neural?.release()
+        } catch (_: Exception) {
+            // Engine was already released.
+        }
+        neural = null
+    }
 }

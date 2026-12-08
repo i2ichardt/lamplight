@@ -19,6 +19,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ArrowDropDown
+import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -70,6 +78,9 @@ import app.lamplight.reader.Chapter
 import app.lamplight.reader.LibraryStore
 import app.lamplight.reader.ReaderSpeech
 import app.lamplight.reader.VOICE_SAMPLES
+import app.lamplight.reader.VoicePacks
+import app.lamplight.reader.VoiceSample
+import app.lamplight.reader.liftChapterTitles
 import app.lamplight.reader.shrinkJpeg
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -104,7 +115,13 @@ private class ShelfState(val store: LibraryStore, val speech: ReaderSpeech) {
 
     fun open(id: String) {
         stopPlayback()
-        chapters = store.chapters(id)
+        val raw = store.chapters(id)
+        val lifted = liftChapterTitles(raw)
+        if (lifted.map { it.title } != raw.map { it.title }) {
+            store.replaceChapters(id, lifted)
+            refresh()
+        }
+        chapters = lifted
         openId = id
         sheet = null
     }
@@ -217,11 +234,27 @@ private class ShelfState(val store: LibraryStore, val speech: ReaderSpeech) {
         }
         val gen = ++generation
         speech.rate = speed
-        speech.onDone = done@{
-            if (gen != generation || !playing) return@done
-            advance()
+        if (speech.usingPack()) {
+            speech.onDone = null
+            speech.speakPack(
+                text,
+                speed,
+                stillCurrent = { gen == generation && playing },
+                onFinished = {
+                    if (gen == generation && playing) advance()
+                },
+                onError = {
+                    playing = false
+                    error = it
+                },
+            )
+        } else {
+            speech.onDone = done@{
+                if (gen != generation || !playing) return@done
+                advance()
+            }
+            speech.speak(text, "line-$gen")
         }
-        speech.speak(text, "line-$gen")
     }
 
     private fun advance() {
@@ -294,9 +327,10 @@ fun LamplightApp(store: LibraryStore, speech: ReaderSpeech) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Paper)) {
-        if (state.openId == null) {
-            Shelf(state, onAdd = {
+    Box(Modifier.fillMaxSize().background(Paper).statusBarsPadding()) {
+        when {
+            state.sheet == "voices" -> VoicesPage(state, scope, context)
+            state.openId == null -> Shelf(state, onAdd = {
                 pickBook.launch(
                     arrayOf(
                         "application/pdf",
@@ -315,12 +349,10 @@ fun LamplightApp(store: LibraryStore, speech: ReaderSpeech) {
                     state.refresh()
                 }
             })
-        } else {
-            Reader(state)
+            else -> Reader(state)
         }
-        val sheet = state.sheet
-        if (sheet != null) {
-            Sheet(sheet, state)
+        if (state.sheet == "chapters" || state.sheet == "bookmarks") {
+            Sheet(state.sheet!!, state)
         }
         state.error?.let { message ->
             Column(
@@ -471,7 +503,7 @@ private fun Cover(book: BookMeta) {
                 .clip(RoundedCornerShape(20.dp))
                 .background(Spine),
         ) {
-            Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             Text(
                 book.kind.uppercase(),
                 Modifier.padding(8.dp).clip(CircleShape).background(Spine).padding(horizontal = 8.dp, vertical = 4.dp),
@@ -501,17 +533,51 @@ private fun Reader(state: ShelfState) {
     val book = state.current() ?: return
     val chapter = state.chapters.getOrNull(book.chapterIndex) ?: return
     val marked = book.bookmarks.any { it.chapterIndex == book.chapterIndex && it.sentenceIndex == book.sentenceIndex }
+    var chapterMenu by remember(book.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { state.close() }) { Icon(Icons.Filled.ArrowBack, "Back to shelf", tint = Ink) }
             Column(Modifier.weight(1f)) {
                 Text(book.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
                 Text(chapter.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted)
             }
-            IconButton(onClick = { state.sheet = "chapters" }) { Icon(Icons.Filled.List, "Chapters", tint = Ink) }
             IconButton(onClick = { state.sheet = "bookmarks" }) {
                 Icon(Icons.Filled.Bookmark, "Bookmarks", tint = if (book.bookmarks.isEmpty()) Ink else Lamp)
             }
+        }
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Wash)
+                    .clickable { chapterMenu = true }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Skip to chapter", color = Muted, modifier = Modifier.weight(1f))
+                Text(chapter.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.2f))
+                Icon(Icons.Filled.ArrowDropDown, "Open chapters", tint = Ink)
+            }
+            DropdownMenu(expanded = chapterMenu, onDismissRequest = { chapterMenu = false }) {
+                state.chapters.forEachIndexed { index, item ->
+                    DropdownMenuItem(
+                        text = { Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        onClick = {
+                            chapterMenu = false
+                            state.jump(index, 0)
+                        },
+                    )
+                }
+            }
+        }
+        if (state.chapters.all { Regex("^Page \\d+$").matches(it.title) }) {
+            Text(
+                "No chapter titles were found, so the menu lists pages.",
+                Modifier.padding(horizontal = 20.dp),
+                color = Muted,
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            )
         }
         Column(
             Modifier
@@ -535,7 +601,7 @@ private fun Reader(state: ShelfState) {
             }
             Spacer(Modifier.height(8.dp))
         }
-        Column(Modifier.fillMaxWidth().background(Spine).padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column(Modifier.fillMaxWidth().background(Spine).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(chapter.title, color = LampInk.copy(alpha = 0.7f), maxLines = 1, modifier = Modifier.weight(1f))
                 Text("${book.sentenceIndex + 1} / ${chapter.sentences.size}", color = LampInk.copy(alpha = 0.7f))
@@ -605,6 +671,7 @@ private fun Sheet(kind: String, state: ShelfState) {
                 .background(Sheet)
                 .clickable(enabled = false) {}
                 .padding(16.dp)
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -621,8 +688,7 @@ private fun Sheet(kind: String, state: ShelfState) {
             }
             when (kind) {
                 "chapters" -> ChapterList(state)
-                "bookmarks" -> BookmarkList(state)
-                else -> VoiceList(state)
+                else -> BookmarkList(state)
             }
             Spacer(Modifier.height(12.dp))
         }
@@ -679,58 +745,190 @@ private fun BookmarkList(state: ShelfState) {
 }
 
 @Composable
-private fun VoiceList(state: ShelfState) {
-    Text("Hear before you download", color = Muted)
-    Text(
-        "These are the published neural clips. Reading uses a voice already on this phone.",
-        color = Muted,
-        modifier = Modifier.padding(bottom = 8.dp),
-    )
-    VOICE_SAMPLES.forEach { sample ->
-        val active = state.previewId == sample.id
-        Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = {
-                    if (active) {
-                        state.speech.stopSample()
-                        state.previewId = null
-                    } else {
-                        state.pause()
-                        state.previewId = sample.id
-                        state.speech.playSample(sample.url) {
-                            if (state.previewId == sample.id) state.previewId = null
+private fun VoicesPage(
+    state: ShelfState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    context: android.content.Context,
+) {
+    val reading = when {
+        state.speech.usingPack() -> VOICE_SAMPLES.find { it.id == state.speech.packId() }?.name ?: "Downloaded voice"
+        state.speech.savedPhoneVoice().isNullOrBlank() -> "Phone default"
+        else -> state.speech.savedPhoneVoice().orEmpty()
+    }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .navigationBarsPadding(),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { state.sheet = null }) { Icon(Icons.Filled.ArrowBack, "Back", tint = Ink) }
+            Text("Voices", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
+        }
+        Text("Reading with $reading", color = Lamp, modifier = Modifier.padding(bottom = 12.dp))
+        Text("Neural packs", style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
+        Text(
+            "1. Listen to the sample.  2. Download the pack.  3. Use it, then press play in the book.",
+            color = Muted,
+            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+        )
+        VOICE_SAMPLES.forEach { sample ->
+            PackRow(sample, state, scope, context)
+        }
+        Text(
+            "Phone voices",
+            style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(top = 18.dp),
+        )
+        Text(
+            "Use picks the voice for reading. Install opens the phone's own voice downloader.",
+            color = Muted,
+            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+        )
+        val voices = remember(state.voiceTick) { state.speech.deviceVoices() }
+        LaunchedEffect(Unit) { state.voiceTick += 1 }
+        if (voices.isEmpty()) {
+            Text("No phone voice is ready yet.", color = Muted)
+        } else {
+            voices.take(12).forEach { voice ->
+                val selected = !state.speech.usingPack() && state.speech.savedPhoneVoice() == voice.name
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(voice.locale.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(voice.name, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    ActionChip(if (selected) "In use" else "Use", selected) {
+                        state.speech.selectVoice(voice.name)
+                        state.voiceTick += 1
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier
+                .padding(top = 8.dp, bottom = 24.dp)
+                .clip(CircleShape)
+                .background(Spine)
+                .clickable {
+                    val install = android.content.Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val settings = android.content.Intent("com.android.settings.TTS_SETTINGS")
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try {
+                        context.startActivity(install)
+                    } catch (_: Exception) {
+                        try {
+                            context.startActivity(settings)
+                        } catch (_: Exception) {
+                            state.error = "This phone has no voice installer."
                         }
                     }
-                },
-                modifier = Modifier.clip(CircleShape).background(Lamp),
-            ) {
-                Icon(if (active) Icons.Filled.Stop else Icons.Filled.PlayArrow, sample.name, tint = LampInk)
-            }
-            Column(Modifier.padding(start = 12.dp)) {
-                Text(sample.name)
-                Text(sample.detail, color = Muted)
-            }
+                }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Download, null, tint = LampInk)
+            Text("Install more phone voices", color = LampInk, modifier = Modifier.padding(start = 8.dp))
         }
     }
-    Text("Read with", color = Muted, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-    val voices = remember(state.voiceTick) { state.speech.deviceVoices() }
-    LaunchedEffect(Unit) { state.voiceTick += 1 }
-    if (voices.isEmpty()) {
-        Text("This phone has not listed a voice yet.", color = Muted)
-    } else {
-        voices.take(24).forEach { voice ->
-            Text(
-                "${voice.name}  ${voice.locale.toLanguageTag()}",
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (state.voiceName == voice.name) Wash else Sheet)
-                    .clickable {
-                        state.voiceName = voice.name
-                        state.speech.selectVoice(voice.name)
+}
+
+@Composable
+private fun PackRow(
+    sample: VoiceSample,
+    state: ShelfState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    context: android.content.Context,
+) {
+    val ready = remember(state.voiceTick, sample.id) { VoicePacks.isReady(context, sample.id) }
+    val inUse = state.speech.usingPack() && state.speech.packId() == sample.id
+    val playing = state.previewId == sample.id
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Sheet)
+            .padding(12.dp),
+    ) {
+        Text(sample.name, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+        Text(sample.detail, color = Muted)
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionChip(if (playing) "Stop" else "Listen", playing) {
+                if (playing) {
+                    state.speech.stopSample()
+                    state.previewId = null
+                } else {
+                    state.pause()
+                    state.previewId = sample.id
+                    state.speech.playSample(sample.sampleUrl) {
+                        if (state.previewId == sample.id) state.previewId = null
                     }
-                    .padding(vertical = 12.dp, horizontal = 8.dp),
-            )
+                }
+            }
+            if (sample.archiveUrl == null) {
+                Text("Sample only", color = Muted, modifier = Modifier.align(Alignment.CenterVertically))
+            } else if (!ready) {
+                ActionChip("Download", false) {
+                    if (state.busy != null) return@ActionChip
+                    scope.launch {
+                        state.error = null
+                        try {
+                            withContext(Dispatchers.IO) {
+                                VoicePacks.download(context, sample) { note ->
+                                    scope.launch { state.busy = note }
+                                }
+                            }
+                            state.voiceTick += 1
+                        } catch (error: Exception) {
+                            state.error = error.message ?: "Download failed."
+                        } finally {
+                            state.busy = null
+                        }
+                    }
+                }
+            } else {
+                ActionChip(if (inUse) "In use" else "Use", inUse) {
+                    if (inUse || state.busy != null) return@ActionChip
+                    scope.launch {
+                        state.busy = "Installing ${sample.name}…"
+                        state.error = null
+                        try {
+                            withContext(Dispatchers.IO) {
+                                state.speech.selectPack(VoicePacks.directory(context, sample.id))
+                                state.speech.warmPack()
+                            }
+                            state.voiceTick += 1
+                        } catch (error: Exception) {
+                            state.speech.clearPack()
+                            state.error = error.message ?: "Could not install ${sample.name}."
+                        } finally {
+                            state.busy = null
+                        }
+                    }
+                }
+            }
         }
+        if (state.busy != null && state.busy!!.contains(sample.name)) {
+            Text(state.busy!!, color = Lamp, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun ActionChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(if (selected) Lamp else Spine)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selected) {
+            Icon(Icons.Filled.Check, null, tint = LampInk, modifier = Modifier.size(16.dp).padding(end = 0.dp))
+        }
+        Text(label, color = LampInk)
     }
 }
