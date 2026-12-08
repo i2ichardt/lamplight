@@ -12,8 +12,8 @@ android {
         applicationId = "app.lamplight.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -53,7 +53,10 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
+
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/voiceAssets"))
 }
 
 dependencies {
@@ -83,4 +86,16 @@ tasks.register("fetchSherpa") {
     }
 }
 
-tasks.named("preBuild").configure { dependsOn("fetchSherpa") }
+tasks.named("preBuild").configure {
+    dependsOn("fetchSherpa")
+    dependsOn("fetchVoices")
+}
+
+val voiceAssets = layout.buildDirectory.dir("generated/voiceAssets")
+
+tasks.register<Exec>("fetchVoices") {
+    val script = rootProject.file("fetch-voices.sh")
+    inputs.file(script)
+    outputs.dir(voiceAssets)
+    commandLine("bash", script.absolutePath, voiceAssets.get().asFile.absolutePath)
+}

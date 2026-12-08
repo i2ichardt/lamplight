@@ -39,22 +39,25 @@ data class VoiceSample(
     val detail: String,
     val sampleUrl: String,
     val archiveUrl: String?,
+    val included: Boolean = false,
 )
 
 val VOICE_SAMPLES = listOf(
     VoiceSample(
         "amy",
         "Amy",
-        "Piper · English, US · 63 MB voice",
+        "Woman · English, US · included",
         "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/samples/speaker_0.mp3",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-medium.tar.bz2",
+        true,
     ),
     VoiceSample(
         "ryan",
         "Ryan",
-        "Piper · English, US · about 63 MB",
+        "Man · English, US · included",
         "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/samples/speaker_0.mp3",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ryan-medium.tar.bz2",
+        true,
     ),
     VoiceSample(
         "lessac",

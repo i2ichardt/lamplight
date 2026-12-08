@@ -35,19 +35,17 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleRelease --stacktrace
       - name: Name the APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk lamplight-0.3.0.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk lamplight-0.4.0.apk
       - name: Publish APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.3.0
-          name: Lamplight 0.3.0
+          tag_name: v0.4.0
+          name: Lamplight 0.4.0
           overwrite: true
-          files: lamplight-0.3.0.apk
+          files: lamplight-0.4.0.apk
           body: |
-            Install over 0.2.0. Same signing key.
+            Install over 0.3.0. Same signing key.
 
-            Top controls sit below the phone status icons. Covers fit inside their slots. Skip to chapter is a menu, and PDF or EPUB headings become those entries when the file has them.
-
-            Voices: Listen, Download, then Use. Download saves a Piper pack and Use makes reading speak with it. Install more phone voices opens the phone's own voice installer.
+            Amy (woman) and Ryan (man) are included. Settings checks GitHub for a newer build. Match the speaker is optional and switches to Amy or Ryan when a line says who is talking.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -19,6 +19,28 @@ object VoicePacks {
         return hasModel && hasTokens
     }
 
+    fun ensureBundled(context: Context) {
+        for (path in listOf("voices/amy", "voices/ryan", "voices/espeak-ng-data")) {
+            val id = path.substringAfterLast('/')
+            val dest = if (id == "espeak-ng-data") File(context.filesDir, "voices/espeak-ng-data") else directory(context, id)
+            if (id != "espeak-ng-data" && isReady(context, id)) continue
+            if (id == "espeak-ng-data" && File(dest, "en_dict").isDirectory) continue
+            dest.deleteRecursively()
+            copyAssetDir(context, path, dest)
+        }
+    }
+
+    private fun copyAssetDir(context: Context, assetPath: String, dest: File) {
+        val children = context.assets.list(assetPath) ?: return
+        if (children.isEmpty()) {
+            dest.parentFile?.mkdirs()
+            context.assets.open(assetPath).use { input -> dest.outputStream().use { input.copyTo(it) } }
+        } else {
+            dest.mkdirs()
+            for (child in children) copyAssetDir(context, "$assetPath/$child", File(dest, child))
+        }
+    }
+
     fun download(context: Context, pack: VoiceSample, onProgress: (String) -> Unit) {
         val archive = pack.archiveUrl ?: error("This voice has a sample only. There is no pack to download.")
         val dest = directory(context, pack.id)

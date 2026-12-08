@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Switch
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Pause
@@ -78,10 +80,12 @@ import app.lamplight.reader.Chapter
 import app.lamplight.reader.LibraryStore
 import app.lamplight.reader.ReaderSpeech
 import app.lamplight.reader.VOICE_SAMPLES
+import app.lamplight.reader.Updater
 import app.lamplight.reader.VoicePacks
 import app.lamplight.reader.VoiceSample
 import app.lamplight.reader.liftChapterTitles
 import app.lamplight.reader.shrinkJpeg
+import app.lamplight.reader.speakerPack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -232,22 +236,22 @@ private class ShelfState(val store: LibraryStore, val speech: ReaderSpeech) {
             playing = false
             return
         }
+        val previous = chapters.getOrNull(book.chapterIndex)?.sentences?.getOrNull(book.sentenceIndex - 1)?.text
+        val matched = if (speech.matchSpeaker()) {
+            speakerPack(text, previous)?.let { speech.readyDir(it) }
+        } else {
+            null
+        }
         val gen = ++generation
         speech.rate = speed
-        if (speech.usingPack()) {
+        if (matched != null || speech.usingPack()) {
             speech.onDone = null
-            speech.speakPack(
-                text,
-                speed,
-                stillCurrent = { gen == generation && playing },
-                onFinished = {
-                    if (gen == generation && playing) advance()
-                },
-                onError = {
-                    playing = false
-                    error = it
-                },
-            )
+            val speak = if (matched != null) {
+                { speech.speakFrom(matched, text, speed, { gen == generation && playing }, { if (gen == generation && playing) advance() }, { playing = false; error = it }) }
+            } else {
+                { speech.speakPack(text, speed, { gen == generation && playing }, { if (gen == generation && playing) advance() }, { playing = false; error = it }) }
+            }
+            speak()
         } else {
             speech.onDone = done@{
                 if (gen != generation || !playing) return@done
@@ -287,7 +291,11 @@ fun LamplightApp(store: LibraryStore, speech: ReaderSpeech) {
     var coverFor by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { state.load() }
+        withContext(Dispatchers.IO) {
+            VoicePacks.ensureBundled(context)
+            state.load()
+        }
+        state.voiceTick += 1
     }
 
     val pickBook = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -330,6 +338,7 @@ fun LamplightApp(store: LibraryStore, speech: ReaderSpeech) {
     Box(Modifier.fillMaxSize().background(Paper).statusBarsPadding()) {
         when {
             state.sheet == "voices" -> VoicesPage(state, scope, context)
+            state.sheet == "settings" -> SettingsPage(state, scope, context)
             state.openId == null -> Shelf(state, onAdd = {
                 pickBook.launch(
                     arrayOf(
@@ -399,8 +408,8 @@ private fun Shelf(
     onClearCover: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(28.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Reader", color = Lamp, style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
                 Text("Lamplight", style = androidx.compose.material3.MaterialTheme.typography.headlineLarge)
@@ -409,6 +418,10 @@ private fun Shelf(
                     style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                 )
             }
+            RoundButton(onClick = { state.sheet = "settings" }) {
+                Icon(Icons.Filled.Settings, "Settings", tint = LampInk)
+            }
+            Spacer(Modifier.width(8.dp))
             RoundButton(onClick = { state.sheet = "voices" }) {
                 Icon(Icons.Filled.Headphones, "Voices", tint = LampInk)
             }
@@ -745,6 +758,82 @@ private fun BookmarkList(state: ShelfState) {
 }
 
 @Composable
+private fun SettingsPage(
+    state: ShelfState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    context: android.content.Context,
+) {
+    var match by remember { mutableStateOf(state.speech.matchSpeaker()) }
+    var note by remember { mutableStateOf("Checks GitHub for a newer Lamplight.") }
+    var apk by remember { mutableStateOf<java.io.File?>(null) }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .navigationBarsPadding(),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { state.sheet = null }) { Icon(Icons.Filled.ArrowBack, "Back", tint = Ink) }
+            Text("Settings", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
+        }
+        Text("Version ${app.lamplight.reader.BuildConfig.VERSION_NAME}", color = Muted)
+        Text(note, color = Muted, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
+        ActionChip(if (apk == null) "Check for updates" else "Install update", apk != null) {
+            if (state.busy != null) return@ActionChip
+            scope.launch {
+                state.error = null
+                try {
+                    if (apk == null) {
+                        state.busy = "Checking GitHub…"
+                        val update = withContext(Dispatchers.IO) {
+                            Updater.check(app.lamplight.reader.BuildConfig.VERSION_NAME)
+                        }
+                        if (update == null) {
+                            note = "This is the latest build."
+                        } else {
+                            note = "Version ${update.version} is on GitHub."
+                            state.busy = "Downloading update…"
+                            apk = withContext(Dispatchers.IO) {
+                                Updater.download(context, update.apkUrl) { progress ->
+                                    scope.launch { state.busy = progress }
+                                }
+                            }
+                            note = "Version ${update.version} is downloaded. Install it to replace this one."
+                        }
+                    } else {
+                        withContext(Dispatchers.IO) { Updater.install(context, apk!!) }
+                    }
+                } catch (error: Exception) {
+                    state.error = error.message ?: "Could not update."
+                } finally {
+                    state.busy = null
+                }
+            }
+        }
+        Text(
+            "Match the speaker",
+            style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(top = 28.dp),
+        )
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Off by default. When a line says a woman is speaking, use Amy. When a man is speaking, use Ryan. Other lines keep the voice you picked.",
+                color = Muted,
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+            )
+            Switch(
+                checked = match,
+                onCheckedChange = {
+                    match = it
+                    state.speech.setMatchSpeaker(it)
+                },
+            )
+        }
+    }
+}
+
+@Composable
 private fun VoicesPage(
     state: ShelfState,
     scope: kotlinx.coroutines.CoroutineScope,
@@ -766,6 +855,7 @@ private fun VoicesPage(
             IconButton(onClick = { state.sheet = null }) { Icon(Icons.Filled.ArrowBack, "Back", tint = Ink) }
             Text("Voices", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium)
         }
+        Text("Amy (woman) and Ryan (man) are already in this app.", color = Muted, modifier = Modifier.padding(bottom = 8.dp))
         Text("Reading with $reading", color = Lamp, modifier = Modifier.padding(bottom = 12.dp))
         Text("Neural packs", style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
         Text(
@@ -870,8 +960,8 @@ private fun PackRow(
             if (sample.archiveUrl == null) {
                 Text("Sample only", color = Muted, modifier = Modifier.align(Alignment.CenterVertically))
             } else if (!ready) {
-                ActionChip("Download", false) {
-                    if (state.busy != null) return@ActionChip
+                ActionChip(if (sample.included) "Preparing" else "Download", false) {
+                    if (sample.included || state.busy != null) return@ActionChip
                     scope.launch {
                         state.error = null
                         try {
