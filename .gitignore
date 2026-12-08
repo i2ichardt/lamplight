@@ -7,4 +7,4 @@ artifacts/
 .grok/
 *.log
 .nitro/
-.DS_Store
+.ssh/
